@@ -23,7 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -41,7 +41,7 @@ fun LoginScreen(container: AppContainer, sessionExpired: Boolean, onLoggedIn: ()
     val api = remember(container) { RequestsApi(container.httpClient) }
 
     LaunchedEffect(Unit) {
-        val saved = container.session.current()
+        val saved = container.session.current()в
         if (!saved.isNullOrEmpty()) onLoggedIn()
     }
 
