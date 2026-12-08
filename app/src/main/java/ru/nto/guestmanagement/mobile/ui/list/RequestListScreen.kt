@@ -12,12 +12,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -169,67 +174,95 @@ fun RequestListScreen(
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             options.forEach { option ->
-                val key = option.status?.name ?: "ALL"
+    val key = option.status?.name ?: "ALL"
+    val isSelected = state.selected == key
 
-                FilterChip(
-                    selected = state.selected == key,
-                    onClick = {
-                        if (state.selected != key) {
-                            gate.cancel()
-                            cancelFilterRequest()
+    Surface(
+        modifier = Modifier
+            .selectable(
+                selected = isSelected,
+                role = Role.RadioButton,
+                onClick = {
+                    if (state.selected != key) {
+                        gate.cancel()
+                        cancelFilterRequest()
 
-                            state.selected = key
-                            state.requests = null
-                            state.initialError = false
-                            state.offline = false
+                        state.selected = key
+                        state.requests = null
+                        state.initialError = false
+                        state.offline = false
 
-                            val requestId = state.filterRequestId
-                            val status = option.status
+                        val requestId = state.filterRequestId
+                        val status = option.status
 
-                            state.filterJob = scope.launch {
-                                val code = container.session.current()
+                        state.filterJob = scope.launch {
+                            val code = container.session.current()
 
-                                if (code.isNullOrEmpty()) {
+                            if (code.isNullOrEmpty()) {
+                                if (requestId == state.filterRequestId) {
+                                    container.session.clear()
+                                    onSessionExpired()
+                                }
+                                return@launch
+                            }
+
+                            when (val result = api.list(code, status)) {
+                                is ApiResult.Success -> {
+                                    if (requestId == state.filterRequestId) {
+                                        state.requests = result.value
+                                        state.initialError = false
+                                        state.offline = false
+                                    }
+                                }
+
+                                ApiResult.Unauthorized -> {
                                     if (requestId == state.filterRequestId) {
                                         container.session.clear()
                                         onSessionExpired()
                                     }
-                                    return@launch
                                 }
 
-                                when (val result = api.list(code, status)) {
-                                    is ApiResult.Success -> {
-                                        if (requestId == state.filterRequestId) {
-                                            state.requests = result.value
-                                            state.initialError = false
-                                            state.offline = false
-                                        }
-                                    }
-
-                                    ApiResult.Unauthorized -> {
-                                        if (requestId == state.filterRequestId) {
-                                            container.session.clear()
-                                            onSessionExpired()
-                                        }
-                                    }
-
-                                    else -> {
-                                        if (requestId == state.filterRequestId) {
-                                            state.initialError = true
-                                            state.offline = false
-                                        }
+                                else -> {
+                                    if (requestId == state.filterRequestId) {
+                                        state.initialError = true
+                                        state.offline = false
                                     }
                                 }
                             }
                         }
-                    },
-                    label = {
-                        Text(option.label)
-                    },
-                    modifier = Modifier.testTag(option.tag)
-                )
+                    }
+                }
+            )
+            .testTag(option.tag),
+        shape = RoundedCornerShape(50),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        contentColor = if (isSelected) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline
             }
-        }
+        )
+    ) {
+        Text(
+            text = option.label,
+            modifier = Modifier.padding(
+                horizontal = 12.dp,
+                vertical = 8.dp
+            )
+        )
+    }
+}
 
         Row(
             Modifier.fillMaxWidth(),
