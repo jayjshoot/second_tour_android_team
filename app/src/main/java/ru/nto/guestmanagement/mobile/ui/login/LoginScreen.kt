@@ -41,7 +41,7 @@ fun LoginScreen(container: AppContainer, sessionExpired: Boolean, onLoggedIn: ()
     val api = remember(container) { RequestsApi(container.httpClient) }
 
     LaunchedEffect(Unit) {
-        val saved = container.session.current()в
+        val saved = container.session.current()
         if (!saved.isNullOrEmpty()) onLoggedIn()
     }
 
