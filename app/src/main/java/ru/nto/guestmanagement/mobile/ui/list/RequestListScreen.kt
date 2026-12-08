@@ -1,3 +1,4 @@
+
 package ru.nto.guestmanagement.mobile.ui.list
 
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -31,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag as semanticsTestTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import ru.nto.guestmanagement.mobile.data.ApiResult
 import ru.nto.guestmanagement.mobile.data.RequestStatus
@@ -50,10 +52,18 @@ private class RequestListState : ViewModel() {
     var requests by mutableStateOf<List<RequestSummary>?>(null)
     var initialError by mutableStateOf(false)
     var offline by mutableStateOf(false)
+
+    var filterJob: Job? = null
+    var filterRequestId = 0L
+
     val gate = RefreshGate()
 }
 
-private data class FilterOption(val label: String, val status: RequestStatus?, val tag: String)
+private data class FilterOption(
+    val label: String,
+    val status: RequestStatus?,
+    val tag: String
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -73,32 +83,52 @@ fun RequestListScreen(
             FilterOption("Отменены", RequestStatus.CANCELLED, TestIds.REQUESTS_FILTER_CANCELLED),
         )
     }
+
     val state = containerViewModel { RequestListState() }
     val scope = rememberCoroutineScope()
     val gate = state.gate
     val api = remember(container) { RequestsApi(container.httpClient) }
 
+    fun cancelFilterRequest() {
+        state.filterRequestId++
+        state.filterJob?.cancel()
+        state.filterJob = null
+    }
+
     fun refresh() {
-        val option = options.first { (it.status?.name ?: "ALL") == state.selected }
+        cancelFilterRequest()
+
+        val option = options.first {
+            (it.status?.name ?: "ALL") == state.selected
+        }
+
         gate.launch(scope) {
             val code = container.session.current()
+
             if (code.isNullOrEmpty()) {
                 container.session.clear()
                 onSessionExpired()
                 return@launch
             }
+
             when (val result = api.list(code, option.status)) {
                 is ApiResult.Success -> {
                     state.requests = result.value
                     state.initialError = false
                     state.offline = false
                 }
+
                 ApiResult.Unauthorized -> {
                     container.session.clear()
                     onSessionExpired()
                 }
+
                 else -> {
-                    if (state.requests == null) state.initialError = true else state.offline = true
+                    if (state.requests == null) {
+                        state.initialError = true
+                    } else {
+                        state.offline = true
+                    }
                 }
             }
         }
@@ -106,14 +136,33 @@ fun RequestListScreen(
 
     ResumeEffect { refresh() }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Заявки", style = MaterialTheme.typography.headlineMedium)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "Заявки",
+                style = MaterialTheme.typography.headlineMedium
+            )
+
             OutlinedButton(
-                onClick = { scope.launch { container.session.clear(); onLogout() } },
+                onClick = {
+                    scope.launch {
+                        container.session.clear()
+                        onLogout()
+                    }
+                },
                 modifier = Modifier.testTag(TestIds.REQUESTS_LOGOUT)
-            ) { Text("Выйти") }
+            ) {
+                Text("Выйти")
+            }
         }
+
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -121,72 +170,147 @@ fun RequestListScreen(
         ) {
             options.forEach { option ->
                 val key = option.status?.name ?: "ALL"
+
                 FilterChip(
                     selected = state.selected == key,
                     onClick = {
                         if (state.selected != key) {
+                            gate.cancel()
+                            cancelFilterRequest()
+
                             state.selected = key
                             state.requests = null
                             state.initialError = false
                             state.offline = false
-                            gate.cancel()
+
+                            val requestId = state.filterRequestId
                             val status = option.status
-                            gate.launch(scope) {
+
+                            state.filterJob = scope.launch {
                                 val code = container.session.current()
+
                                 if (code.isNullOrEmpty()) {
-                                    container.session.clear()
-                                    onSessionExpired()
-                                } else when (val result = api.list(code, status)) {
-                                    is ApiResult.Success -> {
-                                        state.requests = result.value
-                                        state.initialError = false
-                                        state.offline = false
-                                    }
-                                    ApiResult.Unauthorized -> {
+                                    if (requestId == state.filterRequestId) {
                                         container.session.clear()
                                         onSessionExpired()
                                     }
-                                    else -> state.initialError = true
+                                    return@launch
+                                }
+
+                                when (val result = api.list(code, status)) {
+                                    is ApiResult.Success -> {
+                                        if (requestId == state.filterRequestId) {
+                                            state.requests = result.value
+                                            state.initialError = false
+                                            state.offline = false
+                                        }
+                                    }
+
+                                    ApiResult.Unauthorized -> {
+                                        if (requestId == state.filterRequestId) {
+                                            container.session.clear()
+                                            onSessionExpired()
+                                        }
+                                    }
+
+                                    else -> {
+                                        if (requestId == state.filterRequestId) {
+                                            state.initialError = true
+                                            state.offline = false
+                                        }
+                                    }
                                 }
                             }
                         }
                     },
-                    label = { Text(option.label) },
+                    label = {
+                        Text(option.label)
+                    },
                     modifier = Modifier.testTag(option.tag)
                 )
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onAddRequest, modifier = Modifier.weight(1f).testTag(TestIds.REQUESTS_ADD)) {
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onAddRequest,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(TestIds.REQUESTS_ADD)
+            ) {
                 Text("Новая заявка")
             }
-            OutlinedButton(onClick = { refresh() }, modifier = Modifier.testTag(TestIds.REQUESTS_REFRESH)) {
+
+            OutlinedButton(
+                onClick = { refresh() },
+                modifier = Modifier.testTag(TestIds.REQUESTS_REFRESH)
+            ) {
                 Text("Обновить")
             }
         }
+
         if (state.offline) {
-            Text("Нет связи", color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag(TestIds.REQUESTS_OFFLINE))
+            Text(
+                "Нет связи",
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag(TestIds.REQUESTS_OFFLINE)
+            )
         }
+
         if (state.initialError) {
-            Text("Не удалось загрузить заявки", color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag(TestIds.REQUESTS_ERROR))
+            Text(
+                "Не удалось загрузить заявки",
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag(TestIds.REQUESTS_ERROR)
+            )
         } else if (state.requests != null && state.requests!!.isEmpty()) {
-            Text("Заявок нет", modifier = Modifier.padding(16.dp).testTag(TestIds.REQUESTS_EMPTY))
+            Text(
+                "Заявок нет",
+                modifier = Modifier
+                    .padding(16.dp)
+                    .testTag(TestIds.REQUESTS_EMPTY)
+            )
         } else if (state.requests != null) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 itemsIndexed(state.requests!!) { index, item ->
                     Card(
-                        modifier = Modifier.fillMaxWidth()
-                            .pointerInput(item.id) { detectTapGestures(onTap = { onOpenDetails(item.id) }) }
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(item.id) {
+                                detectTapGestures(
+                                    onTap = { onOpenDetails(item.id) }
+                                )
+                            }
                             .semantics(mergeDescendants = false) {
                                 semanticsTestTag = TestIds.requestsPos(index)
-                                onClick(label = "Открыть заявку") { onOpenDetails(item.id); true }
+                                onClick(label = "Открыть заявку") {
+                                    onOpenDetails(item.id)
+                                    true
+                                }
                             }
                     ) {
                         Column(Modifier.padding(12.dp)) {
-                            Text(item.fullName, modifier = Modifier.testTag(TestIds.REQUEST_NAME))
-                            Text(formatDate(item.validFrom), modifier = Modifier.testTag(TestIds.REQUEST_DATE))
-                            Text(formatInterval(item.validFrom, item.validTo), modifier = Modifier.testTag(TestIds.REQUEST_TIME))
-                            StatusLabel(item.status, TestIds.REQUEST_STATUS)
+                            Text(
+                                item.fullName,
+                                modifier = Modifier.testTag(TestIds.REQUEST_NAME)
+                            )
+                            Text(
+                                formatDate(item.validFrom),
+                                modifier = Modifier.testTag(TestIds.REQUEST_DATE)
+                            )
+                            Text(
+                                formatInterval(item.validFrom, item.validTo),
+                                modifier = Modifier.testTag(TestIds.REQUEST_TIME)
+                            )
+                            StatusLabel(
+                                item.status,
+                                TestIds.REQUEST_STATUS
+                            )
                         }
                     }
                 }
